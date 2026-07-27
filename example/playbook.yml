@@ -1,0 +1,13 @@
+---
+
+- name: Deploy example Compose project
+  hosts: app
+  gather_facts: false
+  tasks:
+    - name: Include Just Deploy from this checkout
+      ansible.builtin.include_role:
+        name: "{{ playbook_dir }}/.." # noqa role-name[path]
+      vars:
+        just_deploy_local_source: "{{ playbook_dir }}/compose"
+        just_deploy_remote_path: ~/compose
+        example_message: "Rendered locally by Just Deploy"

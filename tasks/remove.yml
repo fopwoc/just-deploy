@@ -1,0 +1,144 @@
+---
+
+- name: Resolve removal lock path
+  ansible.builtin.set_fact:
+    just_deploy_target_parent: "{{ just_deploy_target_resolved | dirname }}"
+    just_deploy_target_name: "{{ just_deploy_target_resolved | basename }}"
+    just_deploy_lock_path: >-
+      {{
+        (just_deploy_target_resolved | dirname) ~ '/.' ~
+        (just_deploy_target_resolved | basename) ~ '.just-deploy.lock'
+      }}
+
+- name: Inspect removal target parent
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.stat:
+    path: "{{ just_deploy_target_parent }}"
+    follow: true
+  register: just_deploy_remove_parent
+
+- name: Warn when removal target parent does not exist
+  when: not just_deploy_remove_parent.stat.exists
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: Nothing was removed because the deployment parent does not
+      exist: {{ just_deploy_target_parent }}
+
+- name: Remove deployment from existing parent
+  when: just_deploy_remove_parent.stat.exists
+  block:
+    - name: Require removal target parent to be a directory
+      ansible.builtin.assert:
+        that:
+          - just_deploy_remove_parent.stat.isdir
+        fail_msg: >-
+          Deployment parent exists but is not a directory:
+          {{ just_deploy_target_parent }}
+
+    - name: Acquire removal lock
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv:
+          - mkdir
+          - "{{ just_deploy_lock_path }}"
+      changed_when: just_deploy_remove_lock_attempt.rc == 0
+      failed_when: false
+      register: just_deploy_remove_lock_attempt
+
+    - name: Record removal lock
+      when: just_deploy_remove_lock_attempt.rc == 0
+      ansible.builtin.set_fact:
+        just_deploy_lock_acquired: true
+
+    - name: Fail when another operation owns the target
+      ansible.builtin.assert:
+        that:
+          - just_deploy_remove_lock_attempt.rc == 0
+        fail_msg: >-
+          Another operation is using {{ just_deploy_target_resolved }}, or the
+          stale lock {{ just_deploy_lock_path }} needs manual inspection.
+          mkdir reported: {{ just_deploy_remove_lock_attempt.stderr }}
+
+    - name: Inspect removal target
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.stat:
+        path: "{{ just_deploy_target_resolved }}"
+      register: just_deploy_remove_target
+
+    - name: Warn when removal target does not exist
+      when: not just_deploy_remove_target.stat.exists
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: Nothing was removed because the deployment target does not
+          exist: {{ just_deploy_target_resolved }}
+
+    - name: Remove existing deployment target
+      when: just_deploy_remove_target.stat.exists
+      block:
+        - name: Check whether target is a Compose project
+          when: just_deploy_remove_target.stat.isdir
+          become: "{{ just_deploy_become }}"
+          become_user: "{{ just_deploy_become_user }}"
+          ansible.builtin.command:
+            argv: "{{ just_deploy_compose_command + ['config', '--quiet'] }}"
+            chdir: "{{ just_deploy_target_resolved }}"
+          changed_when: false
+          failed_when: false
+          register: just_deploy_remove_compose_check
+
+        - name: Warn when target is not a directory
+          when: not just_deploy_remove_target.stat.isdir
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: The deployment target is not a directory. It will be
+              removed without running Docker Compose:
+              {{ just_deploy_target_resolved }}
+
+        - name: Warn when target is empty or not a valid Compose project
+          when:
+            - just_deploy_remove_target.stat.isdir
+            - (just_deploy_remove_compose_check.rc | default(1)) != 0
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: The deployment target is empty or not a valid Docker
+              Compose project. It will be removed without stopping containers:
+              {{ just_deploy_target_resolved }}
+
+        - name: Warn when containers are intentionally preserved
+          when:
+            - just_deploy_remove_target.stat.isdir
+            - (just_deploy_remove_compose_check.rc | default(1)) == 0
+            - not just_deploy_remove_containers
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: Docker Compose containers may remain running because
+              just_deploy_remove_containers is false. The deployment directory
+              will still be removed: {{ just_deploy_target_resolved }}
+
+        - name: Stop and remove Compose containers
+          when:
+            - just_deploy_remove_target.stat.isdir
+            - (just_deploy_remove_compose_check.rc | default(1)) == 0
+            - just_deploy_remove_containers
+          become: "{{ just_deploy_become }}"
+          become_user: "{{ just_deploy_become_user }}"
+          ansible.builtin.command:
+            argv: >-
+              {{
+                just_deploy_compose_command +
+                ['down'] +
+                (['--volumes'] if just_deploy_remove_volumes else []) +
+                (['--remove-orphans'] if just_deploy_remove_orphans else [])
+              }}
+            chdir: "{{ just_deploy_target_resolved }}"
+          changed_when: true
+
+        - name: Remove deployment target
+          become: "{{ just_deploy_become }}"
+          become_user: "{{ just_deploy_become_user }}"
+          ansible.builtin.file:
+            path: "{{ just_deploy_target_resolved }}"
+            state: absent

@@ -1,0 +1,29 @@
+---
+
+# Required paths.
+just_deploy_local_source: ""
+just_deploy_remote_path: ""
+
+# Deployment behavior.
+just_deploy_state: present
+just_deploy_remove_containers: true
+just_deploy_remove_volumes: false
+just_deploy_remove_orphans: true
+just_deploy_rollback_on_failure: true
+
+# Privilege escalation is optional. The SSH user is still controlled by the play
+# or inventory through ansible_user/remote_user.
+just_deploy_become: false
+just_deploy_become_user: root
+
+# auto prefers tar.xz, then tar.gz, then uncompressed tar.
+just_deploy_archive_format: auto
+just_deploy_template_suffix: ".j2"
+
+# tempfile adds a random suffix to each per-host workspace.
+just_deploy_local_tmp_root: /tmp
+just_deploy_remote_tmp_root: /tmp
+
+just_deploy_compose_command:
+  - docker
+  - compose

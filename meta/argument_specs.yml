@@ -1,0 +1,73 @@
+---
+
+argument_specs:
+  main:
+    short_description: Deploy a Docker Compose directory with rollback
+    options:
+      just_deploy_local_source:
+        description: Local Docker Compose directory, required when state is present
+        type: path
+        default: ""
+      just_deploy_remote_path:
+        description: Deployment directory, relative paths use the SSH user's home
+        type: path
+        required: true
+      just_deploy_state:
+        description: Whether the Docker Compose deployment should exist
+        type: str
+        choices:
+          - present
+          - absent
+        default: present
+      just_deploy_remove_containers:
+        description: Run Docker Compose down before removing an absent deployment
+        type: bool
+        default: true
+      just_deploy_remove_volumes:
+        description: Pass --volumes when stopping the old Compose project
+        type: bool
+        default: false
+      just_deploy_remove_orphans:
+        description: Pass --remove-orphans when starting a Compose project
+        type: bool
+        default: true
+      just_deploy_rollback_on_failure:
+        description: Restore and restart the old project when the new project fails to start
+        type: bool
+        default: true
+      just_deploy_become:
+        description: Use privilege escalation for Docker and deployment-directory operations
+        type: bool
+        default: false
+      just_deploy_become_user:
+        description: User selected when privilege escalation is enabled
+        type: str
+        default: root
+      just_deploy_archive_format:
+        description: Archive format selection
+        type: str
+        choices:
+          - auto
+          - tar.xz
+          - tar.gz
+          - tar
+        default: auto
+      just_deploy_template_suffix:
+        description: Suffix identifying files to render and remove from destination names
+        type: str
+        default: ".j2"
+      just_deploy_local_tmp_root:
+        description: Controller temporary root, relative paths use the playbook directory
+        type: path
+        default: /tmp
+      just_deploy_remote_tmp_root:
+        description: Remote temporary root, relative paths use the SSH user's home
+        type: path
+        default: /tmp
+      just_deploy_compose_command:
+        description: Docker Compose command as an argument list
+        type: list
+        elements: str
+        default:
+          - docker
+          - compose

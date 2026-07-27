@@ -1,0 +1,31 @@
+---
+
+- name: Transfer deployment archive with rsync
+  become: false
+  delegate_to: localhost
+  ansible.posix.synchronize:
+    mode: push
+    src: "{{ just_deploy_local_workspace.path }}/payload.{{ just_deploy_archive_extension }}"
+    dest: "{{ just_deploy_remote_workspace.path }}/payload.{{ just_deploy_archive_extension }}"
+    archive: false
+    checksum: true
+    compress: false
+    perms: true
+    use_ssh_args: true
+
+- name: Extract remote deployment archive
+  become: false
+  ansible.builtin.command:
+    argv:
+      - tar
+      - "{{ just_deploy_archive_extract_flag }}"
+      - "{{ just_deploy_remote_workspace.path }}/payload.{{ just_deploy_archive_extension }}"
+      - -C
+      - "{{ just_deploy_remote_workspace.path }}/payload"
+  changed_when: true
+
+- name: Remove transferred deployment archive
+  become: false
+  ansible.builtin.file:
+    path: "{{ just_deploy_remote_workspace.path }}/payload.{{ just_deploy_archive_extension }}"
+    state: absent

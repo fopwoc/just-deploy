@@ -1,0 +1,6 @@
+services:
+  hello:
+    image: busybox:latest
+    command: ["sh", "-c", "cat /message.txt && sleep infinity"]
+    volumes:
+      - ./message.txt:/message.txt:ro

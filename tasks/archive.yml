@@ -1,0 +1,41 @@
+---
+
+- name: Set deployment archive parameters
+  ansible.builtin.set_fact:
+    just_deploy_archive_extension: >-
+      {{
+        {
+          'tar.xz': 'tar.xz',
+          'tar.gz': 'tar.gz',
+          'tar': 'tar'
+        }[just_deploy_archive_selected]
+      }}
+    just_deploy_archive_create_flag: >-
+      {{
+        {
+          'tar.xz': '-cJf',
+          'tar.gz': '-czf',
+          'tar': '-cf'
+        }[just_deploy_archive_selected]
+      }}
+    just_deploy_archive_extract_flag: >-
+      {{
+        {
+          'tar.xz': '-xJf',
+          'tar.gz': '-xzf',
+          'tar': '-xf'
+        }[just_deploy_archive_selected]
+      }}
+
+- name: Create local deployment archive
+  become: false
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - tar
+      - "{{ just_deploy_archive_create_flag }}"
+      - "{{ just_deploy_local_workspace.path }}/payload.{{ just_deploy_archive_extension }}"
+      - -C
+      - "{{ just_deploy_local_workspace.path }}/payload"
+      - .
+  changed_when: true

@@ -1,0 +1,163 @@
+---
+
+- name: Validate Just Deploy inputs
+  ansible.builtin.assert:
+    that:
+      - just_deploy_state in ['present', 'absent']
+      - just_deploy_state == 'absent' or just_deploy_local_source | length > 0
+      - just_deploy_remote_path | length > 0
+      - (just_deploy_remote_path | regex_replace('/+$', '')) != ''
+      - just_deploy_template_suffix | length > 0
+      - just_deploy_compose_command | length > 0
+      - just_deploy_local_tmp_root | length > 0
+      - just_deploy_remote_tmp_root | length > 0
+    fail_msg: >-
+      State must be present or absent. Source is required for present state.
+      Destination, temporary workspace roots, template suffix, and Compose
+      command must not be empty.
+
+- name: Resolve controller paths
+  when: just_deploy_state == 'present'
+  ansible.builtin.set_fact:
+    just_deploy_source_resolved: >-
+      {{
+        (
+          just_deploy_local_source
+          if just_deploy_local_source.startswith('/')
+          else playbook_dir ~ '/' ~ just_deploy_local_source
+        ) | normpath
+      }}
+    just_deploy_local_tmp_resolved: >-
+      {{
+        (
+          just_deploy_local_tmp_root
+          if just_deploy_local_tmp_root.startswith('/')
+          else playbook_dir ~ '/' ~ just_deploy_local_tmp_root
+        ) | normpath
+      }}
+
+- name: Read remote SSH user home for relative paths
+  when:
+    - >-
+      not just_deploy_remote_path.startswith('/') or
+      not just_deploy_remote_tmp_root.startswith('/')
+  become: false
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - 'printf "%s" "$HOME"'
+  changed_when: false
+  register: just_deploy_remote_home
+
+- name: Resolve remote paths
+  ansible.builtin.set_fact:
+    just_deploy_target_resolved: >-
+      {{
+        (
+          just_deploy_remote_path
+          if just_deploy_remote_path.startswith('/')
+          else (just_deploy_remote_home.stdout | default('')) ~ '/' ~
+            (just_deploy_remote_path | regex_replace('^~/?', ''))
+        ) | normpath
+      }}
+    just_deploy_remote_tmp_resolved: >-
+      {{
+        (
+          just_deploy_remote_tmp_root
+          if just_deploy_remote_tmp_root.startswith('/')
+          else (just_deploy_remote_home.stdout | default('')) ~ '/' ~
+            (just_deploy_remote_tmp_root | regex_replace('^~/?', ''))
+        ) | normpath
+      }}
+
+- name: Validate resolved Just Deploy paths
+  ansible.builtin.assert:
+    that:
+      - just_deploy_target_resolved.startswith('/')
+      - just_deploy_target_resolved != '/'
+    fail_msg: >-
+      Relative remote paths must resolve from the SSH user's home. The remote
+      deployment path may not resolve to /.
+
+- name: Validate resolved deployment workspace paths
+  when: just_deploy_state == 'present'
+  ansible.builtin.assert:
+    that:
+      - just_deploy_source_resolved.startswith('/')
+      - just_deploy_local_tmp_resolved.startswith('/')
+      - just_deploy_remote_tmp_resolved.startswith('/')
+    fail_msg: >-
+      Relative controller paths must resolve from playbook_dir and relative
+      remote temporary paths must resolve from the SSH user's home.
+
+- name: Reset per-invocation deployment state
+  ansible.builtin.set_fact:
+    just_deploy_local_workspace: {}
+    just_deploy_remote_workspace: {}
+    just_deploy_transaction_workspace: {}
+    just_deploy_lock_acquired: false
+    just_deploy_preserve_transaction: false
+
+- name: Apply requested Compose deployment state
+  block:
+    - name: Remove Compose deployment
+      when: just_deploy_state == 'absent'
+      ansible.builtin.include_tasks: remove.yml
+
+    - name: Stage and deploy Compose project
+      when: just_deploy_state == 'present'
+      block:
+        - name: Prepare local deployment payload
+          ansible.builtin.include_tasks: prepare_local.yml
+
+        - name: Prepare remote deployment workspace
+          ansible.builtin.include_tasks: prepare_remote.yml
+
+        - name: Select and create deployment archive
+          ansible.builtin.include_tasks: archive.yml
+
+        - name: Transfer and extract deployment archive
+          ansible.builtin.include_tasks: transfer.yml
+
+        - name: Deploy Compose project transactionally
+          ansible.builtin.include_tasks: deploy.yml
+
+  always:
+    - name: Release remote deployment lock
+      when: just_deploy_lock_acquired | default(false)
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.file:
+        path: "{{ just_deploy_lock_path }}"
+        state: absent
+
+    - name: Remove remote transaction workspace
+      when:
+        - just_deploy_transaction_workspace is defined
+        - just_deploy_transaction_workspace.path is defined
+        - not (just_deploy_preserve_transaction | default(false))
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.file:
+        path: "{{ just_deploy_transaction_workspace.path }}"
+        state: absent
+
+    - name: Remove remote deployment workspace
+      when:
+        - just_deploy_remote_workspace is defined
+        - just_deploy_remote_workspace.path is defined
+      become: false
+      ansible.builtin.file:
+        path: "{{ just_deploy_remote_workspace.path }}"
+        state: absent
+
+    - name: Remove local deployment workspace
+      when:
+        - just_deploy_local_workspace is defined
+        - just_deploy_local_workspace.path is defined
+      become: false
+      delegate_to: localhost
+      ansible.builtin.file:
+        path: "{{ just_deploy_local_workspace.path }}"
+        state: absent

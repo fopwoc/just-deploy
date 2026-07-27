@@ -1,0 +1,86 @@
+---
+
+- name: Create safe remote deployment workspace
+  become: false
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ just_deploy_remote_tmp_resolved }}"
+    prefix: ansible-just-deploy-
+  register: just_deploy_remote_workspace
+
+- name: Create remote payload directory
+  become: false
+  ansible.builtin.file:
+    path: "{{ just_deploy_remote_workspace.path }}/payload"
+    state: directory
+    mode: "0700"
+
+- name: Probe local xz support
+  become: false
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - xz
+      - --version
+  changed_when: false
+  failed_when: false
+  register: just_deploy_local_xz
+
+- name: Probe remote xz support
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv:
+      - xz
+      - --version
+  changed_when: false
+  failed_when: false
+  register: just_deploy_remote_xz
+
+- name: Probe local gzip support
+  become: false
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - gzip
+      - --version
+  changed_when: false
+  failed_when: false
+  register: just_deploy_local_gzip
+
+- name: Probe remote gzip support
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv:
+      - gzip
+      - --version
+  changed_when: false
+  failed_when: false
+  register: just_deploy_remote_gzip
+
+- name: Select deployment archive format
+  ansible.builtin.set_fact:
+    just_deploy_archive_selected: >-
+      {{
+        just_deploy_archive_format
+        if just_deploy_archive_format != 'auto'
+        else 'tar.xz'
+        if just_deploy_local_xz.rc == 0 and just_deploy_remote_xz.rc == 0
+        else 'tar.gz'
+        if just_deploy_local_gzip.rc == 0 and just_deploy_remote_gzip.rc == 0
+        else 'tar'
+      }}
+
+- name: Validate forced deployment archive format
+  ansible.builtin.assert:
+    that:
+      - >-
+        just_deploy_archive_selected != 'tar.xz' or
+        (just_deploy_local_xz.rc == 0 and just_deploy_remote_xz.rc == 0)
+      - >-
+        just_deploy_archive_selected != 'tar.gz' or
+        (just_deploy_local_gzip.rc == 0 and just_deploy_remote_gzip.rc == 0)
+    fail_msg: >-
+      {{ just_deploy_archive_selected }} was requested but its compressor is
+      unavailable on the controller or remote host.

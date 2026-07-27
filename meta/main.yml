@@ -1,0 +1,24 @@
+---
+
+galaxy_info:
+  namespace: fopwoc
+  role_name: just_deploy
+  author: Just Deploy contributors
+  description: Transactional deployment of a locally rendered Docker Compose directory
+  license: WTFPL
+  min_ansible_version: "2.16"
+  galaxy_tags:
+    - compose
+    - deployment
+    - docker
+    - podman
+    - rollback
+  platforms:
+    - name: GenericLinux
+      versions:
+        - all
+    - name: MacOSX
+      versions:
+        - all
+
+dependencies: []

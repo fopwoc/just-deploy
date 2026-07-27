@@ -1,0 +1,99 @@
+---
+
+- name: Inspect local Compose source
+  become: false
+  delegate_to: localhost
+  ansible.builtin.stat:
+    path: "{{ just_deploy_source_resolved }}"
+  register: just_deploy_local_source_status
+
+- name: Require a local Compose directory
+  become: false
+  delegate_to: localhost
+  ansible.builtin.assert:
+    that:
+      - just_deploy_local_source_status.stat.exists
+      - just_deploy_local_source_status.stat.isdir
+    fail_msg: "Local Compose source is not a directory: {{ just_deploy_source_resolved }}"
+
+- name: Create safe local deployment workspace
+  become: false
+  delegate_to: localhost
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ just_deploy_local_tmp_resolved }}"
+    prefix: ansible-just-deploy-
+  register: just_deploy_local_workspace
+
+- name: Create local payload root
+  become: false
+  delegate_to: localhost
+  ansible.builtin.file:
+    path: "{{ just_deploy_local_workspace.path }}/payload"
+    state: directory
+    mode: "0700"
+
+- name: Copy local Compose tree into payload
+  become: false
+  delegate_to: localhost
+  ansible.builtin.command:
+    argv:
+      - rsync
+      - -a
+      - --
+      - "{{ just_deploy_source_resolved }}/"
+      - "{{ just_deploy_local_workspace.path }}/payload/"
+  changed_when: true
+
+- name: Find local payload templates
+  become: false
+  delegate_to: localhost
+  ansible.builtin.find:
+    paths: "{{ just_deploy_source_resolved }}"
+    recurse: true
+    hidden: true
+    file_type: file
+    patterns:
+      - "*{{ just_deploy_template_suffix }}"
+  register: just_deploy_source_templates
+
+- name: Render templates into local payload
+  become: false
+  delegate_to: localhost
+  ansible.builtin.template:
+    src: "{{ just_deploy_template_file.path }}"
+    dest: >-
+      {{
+        (
+          just_deploy_local_workspace.path ~ '/payload/' ~
+          (just_deploy_template_file.path | relpath(just_deploy_source_resolved))
+        ) | regex_replace((just_deploy_template_suffix | regex_escape) ~ '$', '')
+      }}
+    mode: "{{ just_deploy_template_file.mode }}"
+  loop: "{{ just_deploy_source_templates.files }}"
+  loop_control:
+    loop_var: just_deploy_template_file
+    label: >-
+      {{
+        just_deploy_template_file.path |
+        relpath(just_deploy_source_resolved)
+      }}
+
+- name: Remove unrendered template sources from local payload
+  become: false
+  delegate_to: localhost
+  ansible.builtin.file:
+    path: >-
+      {{
+        just_deploy_local_workspace.path ~ '/payload/' ~
+        (just_deploy_template_file.path | relpath(just_deploy_source_resolved))
+      }}
+    state: absent
+  loop: "{{ just_deploy_source_templates.files }}"
+  loop_control:
+    loop_var: just_deploy_template_file
+    label: >-
+      {{
+        just_deploy_template_file.path |
+        relpath(just_deploy_source_resolved)
+      }}

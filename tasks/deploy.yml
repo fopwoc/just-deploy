@@ -1,0 +1,279 @@
+---
+
+- name: Preflight Compose project and pull images
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: "{{ just_deploy_compose_command + ['pull'] }}"
+    chdir: "{{ just_deploy_remote_workspace.path }}/payload"
+  changed_when: true
+
+- name: Resolve remote transaction paths
+  ansible.builtin.set_fact:
+    just_deploy_target_parent: "{{ just_deploy_target_resolved | dirname }}"
+    just_deploy_target_name: "{{ just_deploy_target_resolved | basename }}"
+    just_deploy_lock_path: >-
+      {{
+        (just_deploy_target_resolved | dirname) ~ '/.' ~
+        (just_deploy_target_resolved | basename) ~ '.just-deploy.lock'
+      }}
+    just_deploy_lock_acquired: false
+    just_deploy_preserve_transaction: false
+    just_deploy_old_moved: false
+    just_deploy_new_installed: false
+
+- name: Inspect remote deployment parent
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.stat:
+    path: "{{ just_deploy_target_parent }}"
+    follow: true
+  register: just_deploy_target_parent_status
+
+- name: Require existing remote deployment parent to be a directory
+  when: just_deploy_target_parent_status.stat.exists
+  ansible.builtin.assert:
+    that:
+      - just_deploy_target_parent_status.stat.isdir
+    fail_msg: >-
+      Remote deployment parent exists but is not a directory:
+      {{ just_deploy_target_parent }}
+
+- name: Create missing remote deployment parent
+  when: not just_deploy_target_parent_status.stat.exists
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.file:
+    path: "{{ just_deploy_target_parent }}"
+    state: directory
+    mode: "0755"
+
+- name: Acquire remote deployment lock
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv:
+      - mkdir
+      - "{{ just_deploy_lock_path }}"
+  changed_when: just_deploy_lock_attempt.rc == 0
+  failed_when: false
+  register: just_deploy_lock_attempt
+
+- name: Record remote deployment lock
+  when: just_deploy_lock_attempt.rc == 0
+  ansible.builtin.set_fact:
+    just_deploy_lock_acquired: true
+
+- name: Fail when another deployment owns the target
+  ansible.builtin.assert:
+    that:
+      - just_deploy_lock_attempt.rc == 0
+    fail_msg: >-
+      Another deployment is using {{ just_deploy_target_resolved }}, or the
+      stale lock {{ just_deploy_lock_path }} needs manual inspection.
+      mkdir reported: {{ just_deploy_lock_attempt.stderr }}
+
+- name: Create same-filesystem transaction workspace
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ just_deploy_target_parent }}"
+    prefix: ".{{ just_deploy_target_name }}.transaction-"
+  register: just_deploy_transaction_workspace
+
+- name: Stage candidate beside deployment target
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ just_deploy_remote_workspace.path }}/payload"
+      - "{{ just_deploy_transaction_workspace.path }}/candidate"
+  changed_when: true
+
+- name: Inspect current deployment
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.stat:
+    path: "{{ just_deploy_target_resolved }}"
+  register: just_deploy_current
+
+- name: Require current deployment path to be a directory
+  when: just_deploy_current.stat.exists
+  ansible.builtin.assert:
+    that:
+      - just_deploy_current.stat.isdir
+    fail_msg: >-
+      Remote deployment path exists but is not a directory:
+      {{ just_deploy_target_resolved }}
+
+- name: Replace and start Compose project
+  block:
+    - name: Stop current Compose project
+      when: just_deploy_current.stat.exists
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv: >-
+          {{
+            just_deploy_compose_command +
+            ['down'] +
+            (['--volumes'] if just_deploy_remove_volumes else [])
+          }}
+        chdir: "{{ just_deploy_target_resolved }}"
+      changed_when: true
+
+    - name: Move current deployment into transaction workspace
+      when: just_deploy_current.stat.exists
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv:
+          - mv
+          - "{{ just_deploy_target_resolved }}"
+          - "{{ just_deploy_transaction_workspace.path }}/current"
+      changed_when: true
+
+    - name: Record current deployment move
+      when: just_deploy_current.stat.exists
+      ansible.builtin.set_fact:
+        just_deploy_old_moved: true
+
+    - name: Move candidate into deployment path
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv:
+          - mv
+          - "{{ just_deploy_transaction_workspace.path }}/candidate"
+          - "{{ just_deploy_target_resolved }}"
+      changed_when: true
+
+    - name: Record candidate installation
+      ansible.builtin.set_fact:
+        just_deploy_new_installed: true
+
+    - name: Start new Compose project
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv: >-
+          {{
+            just_deploy_compose_command +
+            ['up', '-d'] +
+            (['--remove-orphans'] if just_deploy_remove_orphans else [])
+          }}
+        chdir: "{{ just_deploy_target_resolved }}"
+      changed_when: true
+
+  rescue:
+    - name: Preserve previous deployment until rollback completes
+      ansible.builtin.set_fact:
+        just_deploy_preserve_transaction: "{{ just_deploy_old_moved }}"
+
+    - name: Stop failed candidate
+      when:
+        - just_deploy_new_installed
+        - not just_deploy_current.stat.exists or just_deploy_rollback_on_failure
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv: "{{ just_deploy_compose_command + ['down'] }}"
+        chdir: "{{ just_deploy_target_resolved }}"
+      changed_when: true
+      failed_when: false
+      register: just_deploy_candidate_teardown
+
+    - name: Stop rollback when candidate teardown fails
+      when: (just_deploy_candidate_teardown.rc | default(0)) != 0
+      ansible.builtin.fail:
+        msg: >-
+          Failed candidate could not be stopped, so its configuration remains
+          at {{ just_deploy_target_resolved }} and rollback was not attempted.
+          {{
+            'The previous deployment remains at ' ~
+            just_deploy_transaction_workspace.path ~ '/current.'
+            if just_deploy_old_moved
+            else ''
+          }}
+          Docker Compose reported:
+          {{
+            just_deploy_candidate_teardown.stderr |
+            default(just_deploy_candidate_teardown.msg, true)
+          }}
+
+    - name: Remove stopped candidate
+      when:
+        - just_deploy_new_installed
+        - not just_deploy_current.stat.exists or just_deploy_rollback_on_failure
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.file:
+        path: "{{ just_deploy_target_resolved }}"
+        state: absent
+
+    - name: Restore previous deployment
+      when:
+        - just_deploy_rollback_on_failure
+        - just_deploy_old_moved
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv:
+          - mv
+          - "{{ just_deploy_transaction_workspace.path }}/current"
+          - "{{ just_deploy_target_resolved }}"
+      changed_when: true
+
+    - name: Record previous deployment restoration
+      when:
+        - just_deploy_rollback_on_failure
+        - just_deploy_old_moved
+      ansible.builtin.set_fact:
+        just_deploy_old_moved: false
+        just_deploy_preserve_transaction: false
+
+    - name: Restart previous Compose project
+      when:
+        - just_deploy_rollback_on_failure
+        - just_deploy_current.stat.exists
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv: "{{ just_deploy_compose_command + ['up', '-d'] }}"
+        chdir: "{{ just_deploy_target_resolved }}"
+      changed_when: true
+      register: just_deploy_rollback_start
+      failed_when: false
+
+    - name: Fail deployment after cleanup or rollback
+      ansible.builtin.fail:
+        msg: >-
+          New Compose project failed to start.
+          {{
+            'The previous deployment remains in place or was restored, and restart was attempted.'
+            if
+              just_deploy_rollback_on_failure and
+              just_deploy_current.stat.exists and
+              not just_deploy_old_moved
+            else
+              'Rollback was disabled; the previous deployment remains at ' ~
+              just_deploy_transaction_workspace.path ~ '/current.'
+            if just_deploy_old_moved
+            else
+              'Rollback was disabled; the previous deployment remains at ' ~
+              just_deploy_target_resolved ~ '.'
+            if just_deploy_current.stat.exists
+            else
+              'No previous deployment was available.'
+          }}
+          Original failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}
+          {{
+            'Rollback restart also failed: ' ~
+            (just_deploy_rollback_start.stderr | default(just_deploy_rollback_start.msg, true))
+            if
+              just_deploy_rollback_start is defined and
+              (just_deploy_rollback_start.rc | default(0)) != 0
+            else ''
+          }}
