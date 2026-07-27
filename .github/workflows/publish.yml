@@ -60,7 +60,7 @@ jobs:
             exit 1
           fi
           install -d -m 0700 "$RUNNER_TEMP/ansible"
-          printf '%s' "$GALAXY_API_KEY" > "$RUNNER_TEMP/ansible/galaxy_token"
+          printf 'token: %s\n' "$GALAXY_API_KEY" > "$RUNNER_TEMP/ansible/galaxy_token"
           chmod 0600 "$RUNNER_TEMP/ansible/galaxy_token"
 
       - name: Import role into Ansible Galaxy
