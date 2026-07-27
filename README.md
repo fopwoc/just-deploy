@@ -1,5 +1,8 @@
 # Just Deploy
 
+[![CI](https://github.com/fopwoc/just-deploy/actions/workflows/ci.yml/badge.svg)](https://github.com/fopwoc/just-deploy/actions/workflows/ci.yml)
+[![Static Badge](https://img.shields.io/badge/ansible-role-red?logo=ansible&logoColor=%23EE0000&label=Ansible%20Galaxy)](https://galaxy.ansible.com/ui/standalone/roles/fopwoc/just_deploy/install/)
+
 An Ansible role to *just deploy* your Docker Compose projects to remote servers.
 And redeploy them. And never write the same deployment boilerplate again.
 
