@@ -7,9 +7,15 @@ on:
       - main
     paths-ignore:
       - README.md
+      - COPYRIGHT
+      - LICENSE
   pull_request:
+    branches:
+      - main
     paths-ignore:
       - README.md
+      - COPYRIGHT
+      - LICENSE
 
 permissions:
   contents: read
@@ -32,12 +38,5 @@ jobs:
       - name: Install collection dependencies
         run: ansible-galaxy collection install -r requirements.yml
 
-      - name: Lint role
-        run: ansible-lint
-
-      - name: Check example playbook syntax
-        run: >-
-          ansible-playbook
-          --syntax-check
-          -i example/inventory.ini
-          example/playbook.yml
+      - name: Check role
+        run: scripts/check.sh

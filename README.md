@@ -1,10 +1,10 @@
 # Just Deploy
 
 [![CI](https://github.com/fopwoc/just-deploy/actions/workflows/ci.yml/badge.svg)](https://github.com/fopwoc/just-deploy/actions/workflows/ci.yml)
-[![Static Badge](https://img.shields.io/badge/ansible-role-red?logo=ansible&logoColor=%23EE0000&label=Ansible%20Galaxy)](https://galaxy.ansible.com/ui/standalone/roles/fopwoc/just_deploy/install/)
+[![Ansible Galaxy](https://img.shields.io/badge/Ansible%20Galaxy-role-EE0000?logo=ansible&logoColor=white)](https://galaxy.ansible.com/ui/standalone/roles/fopwoc/just_deploy/)
 
-An Ansible role to *just deploy* your Docker Compose projects to remote servers.
-And redeploy them. And never write the same deployment boilerplate again.
+An Ansible role that transactionally deploys Docker Compose projects to remote
+Unix hosts, with rollback when a replacement fails to start.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ collections:
     version: ">=1.5.0"
 ```
 
-Then install them:
+Then install the requirements:
 
 ```shell
 ansible-galaxy install -r requirements.yml
@@ -314,3 +314,9 @@ A forced compressed format fails early if its compressor is unavailable.
 
 Temporary workspace names contain random suffixes, preventing collisions between
 parallel runs.
+
+## Related project
+
+[Compose Bind Directories](https://github.com/fopwoc/compose-bind-directories)
+prepares absolute Docker Compose bind sources with explicit UID/GID ownership
+before containers start.

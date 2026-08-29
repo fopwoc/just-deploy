@@ -1,3 +1,6 @@
 .DS_Store
+.ansible/
 .idea/
 *.iml
+__pycache__/
+/ansible-role-compose-bind-directories/
