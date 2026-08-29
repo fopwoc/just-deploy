@@ -11,10 +11,11 @@
       - just_deploy_compose_command | length > 0
       - just_deploy_local_tmp_root | length > 0
       - just_deploy_remote_tmp_root | length > 0
+      - just_deploy_wait_timeout | int >= 0
     fail_msg: >-
       State must be present or absent. Source is required for present state.
       Destination, temporary workspace roots, template suffix, and Compose
-      command must not be empty.
+      command must not be empty. Wait timeout must not be negative.
 
 - name: Resolve controller paths
   when: just_deploy_state == 'present'

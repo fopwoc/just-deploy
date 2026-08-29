@@ -8,6 +8,15 @@
     chdir: "{{ just_deploy_remote_workspace.path }}/payload"
   changed_when: true
 
+- name: Build Compose wait arguments
+  ansible.builtin.set_fact:
+    just_deploy_compose_wait_args: >-
+      {{
+        ['--wait', '--wait-timeout', just_deploy_wait_timeout | string]
+        if just_deploy_wait
+        else []
+      }}
+
 - name: Resolve remote transaction paths
   ansible.builtin.set_fact:
     just_deploy_target_parent: "{{ just_deploy_target_resolved | dirname }}"
@@ -162,7 +171,8 @@
           {{
             just_deploy_compose_command +
             ['up', '-d'] +
-            (['--remove-orphans'] if just_deploy_remove_orphans else [])
+            (['--remove-orphans'] if just_deploy_remove_orphans else []) +
+            just_deploy_compose_wait_args
           }}
         chdir: "{{ just_deploy_target_resolved }}"
       changed_when: true
@@ -241,7 +251,12 @@
       become: "{{ just_deploy_become }}"
       become_user: "{{ just_deploy_become_user }}"
       ansible.builtin.command:
-        argv: "{{ just_deploy_compose_command + ['up', '-d'] }}"
+        argv: >-
+          {{
+            just_deploy_compose_command +
+            ['up', '-d'] +
+            just_deploy_compose_wait_args
+          }}
         chdir: "{{ just_deploy_target_resolved }}"
       changed_when: true
       register: just_deploy_rollback_start

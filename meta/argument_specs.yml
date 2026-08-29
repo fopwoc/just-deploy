@@ -35,6 +35,14 @@ argument_specs:
         description: Restore and restart the old project when the new project fails to start
         type: bool
         default: true
+      just_deploy_wait:
+        description: Wait for Compose services to be running or healthy after startup
+        type: bool
+        default: false
+      just_deploy_wait_timeout:
+        description: Maximum seconds to wait for Compose services when waiting is enabled
+        type: int
+        default: 60
       just_deploy_become:
         description: Use privilege escalation for Docker and deployment-directory operations
         type: bool

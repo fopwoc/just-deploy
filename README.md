@@ -170,11 +170,23 @@ For every target host, the role:
 6. Acquires a lock dedicated to the deployment target.
 7. Stops the current project, moves it aside, and moves the candidate into
    place using same-filesystem renames.
-8. Runs `docker compose up -d`.
+8. Runs `docker compose up -d`, optionally waiting for services to be running
+   or healthy.
 9. Removes the previous project and all temporary workspaces after success.
 
-The role considers `docker compose up -d` success sufficient. It does not wait
-for container health checks.
+By default, the role considers `docker compose up -d` success sufficient. To
+make startup failure or an unhealthy service fail the deployment and trigger
+rollback when a previous deployment exists, enable Compose's wait behavior:
+
+```yaml
+just_deploy_wait: true
+just_deploy_wait_timeout: 60
+```
+
+This runs `docker compose up -d --wait --wait-timeout 60`, plus
+`--remove-orphans` when enabled. Compose waits for services with healthchecks to
+be healthy and only confirms that services without healthchecks are running.
+The same wait settings apply when the role restarts a restored deployment.
 
 ## Failure and rollback
 
@@ -304,6 +316,8 @@ A forced compressed format fails early if its compressor is unavailable.
 | `just_deploy_remove_volumes` | `false` | Add `--volumes` when stopping the previous project. |
 | `just_deploy_remove_orphans` | `true` | Add `--remove-orphans` when starting the candidate. |
 | `just_deploy_rollback_on_failure` | `true` | Restore the previous project after candidate startup failure. |
+| `just_deploy_wait` | `false` | Wait for Compose services to be running or healthy after startup. |
+| `just_deploy_wait_timeout` | `60` | Maximum seconds to wait when `just_deploy_wait` is enabled. |
 | `just_deploy_become` | `false` | Escalate for Docker and target-directory operations. |
 | `just_deploy_become_user` | `root` | User selected when escalation is enabled. |
 | `just_deploy_archive_format` | `auto` | `auto`, `tar.xz`, `tar.gz`, or `tar`. |

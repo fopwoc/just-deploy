@@ -10,6 +10,8 @@ just_deploy_remove_containers: true
 just_deploy_remove_volumes: false
 just_deploy_remove_orphans: true
 just_deploy_rollback_on_failure: true
+just_deploy_wait: false
+just_deploy_wait_timeout: 60
 
 # Privilege escalation is optional. The SSH user is still controlled by the play
 # or inventory through ansible_user/remote_user.
