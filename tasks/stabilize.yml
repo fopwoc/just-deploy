@@ -1,0 +1,53 @@
+---
+
+- name: Wait for candidate stabilization
+  ansible.builtin.pause:
+    seconds: "{{ just_deploy_stabilization_seconds }}"
+
+- name: Read candidate container status
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: "{{ just_deploy_compose_command + ['ps', '--all', '--orphans=false'] }}"
+    chdir: "{{ just_deploy_target_resolved }}"
+  changed_when: false
+  register: just_deploy_candidate_status
+
+- name: Read all candidate container IDs
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_compose_command +
+        ['ps', '--all', '--quiet', '--orphans=false']
+      }}
+    chdir: "{{ just_deploy_target_resolved }}"
+  changed_when: false
+  register: just_deploy_candidate_containers
+
+- name: Read running candidate container IDs
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_compose_command +
+        ['ps', '--all', '--quiet', '--status', 'running', '--orphans=false']
+      }}
+    chdir: "{{ just_deploy_target_resolved }}"
+  changed_when: false
+  register: just_deploy_running_candidate_containers
+
+- name: Require candidate containers to remain running
+  ansible.builtin.assert:
+    that:
+      - just_deploy_candidate_containers.stdout_lines | length > 0
+      - >-
+        just_deploy_candidate_containers.stdout_lines | sort ==
+        just_deploy_running_candidate_containers.stdout_lines | sort
+    fail_msg: >-
+      Candidate containers did not remain running for
+      {{ just_deploy_stabilization_seconds }} seconds.
+      Docker Compose status:
+      {{ just_deploy_candidate_status.stdout }}

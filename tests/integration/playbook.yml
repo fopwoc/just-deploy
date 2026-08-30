@@ -1,0 +1,151 @@
+---
+
+- name: Validate transactional deployment behavior
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_root: "{{ playbook_dir | dirname | dirname }}"
+    test_root: "{{ lookup('ansible.builtin.env', 'JUST_DEPLOY_TEST_ROOT') }}"
+    state_dir: "{{ test_root }}/state"
+    compose_command:
+      - "{{ role_root }}/tests/fixtures/fake-compose.sh"
+  environment:
+    JUST_DEPLOY_TEST_STATE: "{{ state_dir }}"
+  tasks:
+    - name: Run integration scenarios
+      block:
+        - name: Require an isolated absolute test root
+          ansible.builtin.assert:
+            that:
+              - test_root | length > 0
+              - test_root.startswith('/')
+              - test_root != '/'
+
+        - name: Create test workspaces
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0755"
+          loop:
+            - "{{ state_dir }}"
+            - "{{ test_root }}/local-tmp"
+            - "{{ test_root }}/remote-tmp"
+
+        - name: Deploy a stable candidate
+          ansible.builtin.include_role:
+            name: "{{ role_root }}" # noqa role-name[path]
+          vars:
+            just_deploy_local_source: "{{ role_root }}/tests/fixtures/compose"
+            just_deploy_remote_path: "{{ test_root }}/stable"
+            just_deploy_local_tmp_root: "{{ test_root }}/local-tmp"
+            just_deploy_remote_tmp_root: "{{ test_root }}/remote-tmp"
+            just_deploy_compose_command: "{{ compose_command }}"
+            just_deploy_pull_retries: 2
+            just_deploy_pull_retry_delay: 0
+            just_deploy_stabilization_seconds: 1
+
+        - name: Read stable deployment pull attempts
+          ansible.builtin.slurp:
+            src: "{{ state_dir }}/pull-attempts"
+          register: stable_pull_attempts
+
+        - name: Require bounded pull retries
+          ansible.builtin.assert:
+            that:
+              - stable_pull_attempts.content | b64decode | trim == '3'
+
+        - name: Remove the stable deployment
+          ansible.builtin.include_role:
+            name: "{{ role_root }}" # noqa role-name[path]
+          vars:
+            just_deploy_state: absent
+            just_deploy_remote_path: "{{ test_root }}/stable"
+            just_deploy_compose_command: "{{ compose_command }}"
+
+        - name: Inspect removed stable deployment
+          ansible.builtin.stat:
+            path: "{{ test_root }}/stable"
+          register: stable_deployment
+
+        - name: Require stable deployment removal
+          ansible.builtin.assert:
+            that:
+              - not stable_deployment.stat.exists
+
+        - name: Reset fake Compose state
+          ansible.builtin.file:
+            path: "{{ state_dir }}"
+            state: absent
+
+        - name: Create restart-loop fake state
+          ansible.builtin.file:
+            path: "{{ state_dir }}"
+            state: directory
+            mode: "0755"
+
+        - name: Enable restart-loop simulation
+          ansible.builtin.copy:
+            content: ""
+            dest: "{{ state_dir }}/restart-loop"
+            mode: "0644"
+
+        - name: Record expected stabilization result
+          ansible.builtin.set_fact:
+            stabilization_failure_caught: false
+
+        - name: Exercise restart-loop handling
+          block:
+            - name: Deploy a restarting candidate
+              ansible.builtin.include_role:
+                name: "{{ role_root }}" # noqa role-name[path]
+              vars:
+                just_deploy_local_source: "{{ role_root }}/tests/fixtures/compose"
+                just_deploy_remote_path: "{{ test_root }}/restarting"
+                just_deploy_local_tmp_root: "{{ test_root }}/local-tmp"
+                just_deploy_remote_tmp_root: "{{ test_root }}/remote-tmp"
+                just_deploy_compose_command: "{{ compose_command }}"
+                just_deploy_pull_retries: 2
+                just_deploy_pull_retry_delay: 0
+                just_deploy_stabilization_seconds: 1
+          rescue:
+            - name: Record expected stabilization failure
+              ansible.builtin.set_fact:
+                stabilization_failure_caught: true
+
+        - name: Read restart-loop pull attempts
+          ansible.builtin.slurp:
+            src: "{{ state_dir }}/pull-attempts"
+          register: restarting_pull_attempts
+
+        - name: Read restart-loop Compose calls
+          ansible.builtin.slurp:
+            src: "{{ state_dir }}/calls"
+          register: restarting_compose_calls
+
+        - name: Inspect failed restarting deployment
+          ansible.builtin.stat:
+            path: "{{ test_root }}/restarting"
+          register: restarting_deployment
+
+        - name: Require restart-loop cleanup
+          ansible.builtin.assert:
+            that:
+              - stabilization_failure_caught
+              - restarting_pull_attempts.content | b64decode | trim == '3'
+              - >-
+                'ps --all --quiet --status running --orphans=false' in
+                (restarting_compose_calls.content | b64decode)
+              - >-
+                'down' in
+                (restarting_compose_calls.content | b64decode).splitlines()
+              - not restarting_deployment.stat.exists
+      always:
+        - name: Remove integration workspace
+          when:
+            - test_root | length > 0
+            - test_root.startswith('/')
+            - test_root != '/'
+          ansible.builtin.file:
+            path: "{{ test_root }}"
+            state: absent

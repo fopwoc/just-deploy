@@ -6,6 +6,9 @@
 An Ansible role that transactionally deploys Docker Compose projects to remote
 Unix hosts, with rollback when a replacement fails to start.
 
+> [!NOTE]
+> This project contains AI-generated code. See [AI_USAGE.md](AI_USAGE.md) for details.
+
 ## Requirements
 
 Controller:
@@ -164,15 +167,17 @@ For every target host, the role:
 3. Chooses `tar.xz`, `tar.gz`, or uncompressed `tar`.
 4. Transfers the archive with `rsync` and extracts it into a unique remote
    workspace under `/tmp`.
-5. Runs `docker compose pull` in the candidate project. This validates the
-   Compose configuration and fetches its images before the running project is
-   stopped.
+5. Runs `docker compose pull` in the candidate project, retrying transient
+   failures up to the configured limit. This validates the Compose
+   configuration and fetches its images before the running project is stopped.
 6. Acquires a lock dedicated to the deployment target.
 7. Stops the current project, moves it aside, and moves the candidate into
    place using same-filesystem renames.
 8. Runs `docker compose up -d`, optionally waiting for services to be running
    or healthy.
-9. Removes the previous project and all temporary workspaces after success.
+9. Optionally waits for a stabilization period and verifies that every
+   candidate container remains running.
+10. Removes the previous project and all temporary workspaces after success.
 
 By default, the role considers `docker compose up -d` success sufficient. To
 make startup failure or an unhealthy service fail the deployment and trigger
@@ -187,6 +192,28 @@ This runs `docker compose up -d --wait --wait-timeout 60`, plus
 `--remove-orphans` when enabled. Compose waits for services with healthchecks to
 be healthy and only confirms that services without healthchecks are running.
 The same wait settings apply when the role restarts a restored deployment.
+
+Image pulls retry three times after the initial attempt, waiting five seconds
+between attempts. Adjust or disable retries with:
+
+```yaml
+just_deploy_pull_retries: 3
+just_deploy_pull_retry_delay: 5
+```
+
+Set `just_deploy_pull_retries: 0` for a single pull attempt.
+
+For projects without healthchecks, an optional delayed status check can catch a
+container that entered an immediate restart loop after Compose returned:
+
+```yaml
+just_deploy_stabilization_seconds: 15
+```
+
+After the delay, the role requires every non-orphan container in the candidate
+project to be running. Failure uses the normal cleanup and rollback path. This
+is a point-in-time check and does not replace a meaningful container
+healthcheck. The default `0` disables it.
 
 ## Failure and rollback
 
@@ -316,8 +343,11 @@ A forced compressed format fails early if its compressor is unavailable.
 | `just_deploy_remove_volumes` | `false` | Add `--volumes` when stopping the previous project. |
 | `just_deploy_remove_orphans` | `true` | Add `--remove-orphans` when starting the candidate. |
 | `just_deploy_rollback_on_failure` | `true` | Restore the previous project after candidate startup failure. |
+| `just_deploy_pull_retries` | `3` | Number of image-pull retries after the initial attempt. |
+| `just_deploy_pull_retry_delay` | `5` | Seconds between image-pull attempts. |
 | `just_deploy_wait` | `false` | Wait for Compose services to be running or healthy after startup. |
 | `just_deploy_wait_timeout` | `60` | Maximum seconds to wait when `just_deploy_wait` is enabled. |
+| `just_deploy_stabilization_seconds` | `0` | Delay before checking that every candidate container remains running; `0` disables it. |
 | `just_deploy_become` | `false` | Escalate for Docker and target-directory operations. |
 | `just_deploy_become_user` | `root` | User selected when escalation is enabled. |
 | `just_deploy_archive_format` | `auto` | `auto`, `tar.xz`, `tar.gz`, or `tar`. |

@@ -7,6 +7,10 @@
     argv: "{{ just_deploy_compose_command + ['pull'] }}"
     chdir: "{{ just_deploy_remote_workspace.path }}/payload"
   changed_when: true
+  register: just_deploy_pull
+  until: just_deploy_pull is succeeded
+  retries: "{{ just_deploy_pull_retries }}"
+  delay: "{{ just_deploy_pull_retry_delay }}"
 
 - name: Build Compose wait arguments
   ansible.builtin.set_fact:
@@ -176,6 +180,10 @@
           }}
         chdir: "{{ just_deploy_target_resolved }}"
       changed_when: true
+
+    - name: Verify candidate stabilization
+      when: just_deploy_stabilization_seconds | int > 0
+      ansible.builtin.include_tasks: stabilize.yml
 
   rescue:
     - name: Preserve previous deployment until rollback completes

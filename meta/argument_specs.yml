@@ -35,6 +35,14 @@ argument_specs:
         description: Restore and restart the old project when the new project fails to start
         type: bool
         default: true
+      just_deploy_pull_retries:
+        description: Number of image-pull retries after the initial attempt
+        type: int
+        default: 3
+      just_deploy_pull_retry_delay:
+        description: Seconds between image-pull attempts
+        type: int
+        default: 5
       just_deploy_wait:
         description: Wait for Compose services to be running or healthy after startup
         type: bool
@@ -43,6 +51,10 @@ argument_specs:
         description: Maximum seconds to wait for Compose services when waiting is enabled
         type: int
         default: 60
+      just_deploy_stabilization_seconds:
+        description: Seconds before verifying that all candidate containers remain running, zero disables the check
+        type: int
+        default: 0
       just_deploy_become:
         description: Use privilege escalation for Docker and deployment-directory operations
         type: bool
