@@ -302,7 +302,7 @@
         argv: >-
           {{
             just_deploy_compose_command +
-            ['up', '-d'] +
+            ['up', '-d', '--pull', 'never'] +
             just_deploy_compose_wait_args
           }}
         chdir: "{{ just_deploy_target_resolved }}"

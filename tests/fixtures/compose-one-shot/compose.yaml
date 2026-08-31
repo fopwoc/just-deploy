@@ -1,0 +1,5 @@
+services:
+  app:
+    image: example.invalid/just-deploy-app:latest
+  job:
+    image: example.invalid/just-deploy-job:latest

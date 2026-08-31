@@ -4,8 +4,8 @@
   when:
     - item.Image | default('') | length > 0
     - item.Config.Image | default('') | length > 0
-    - not item.Config.Image.startswith('sha256:')
-    - '@sha256:' not in item.Config.Image
+    - not (item.Config.Image | default('')).startswith('sha256:')
+    - "'@sha256:' not in (item.Config.Image | default(''))"
   become: "{{ just_deploy_become }}"
   become_user: "{{ just_deploy_become_user }}"
   ansible.builtin.command:
