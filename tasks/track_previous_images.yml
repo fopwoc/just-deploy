@@ -1,0 +1,46 @@
+---
+
+- name: Read current deployment container IDs
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_compose_command +
+        ['ps', '--all', '--quiet', '--orphans=false']
+      }}
+    chdir: "{{ just_deploy_target_resolved }}"
+  changed_when: false
+  register: just_deploy_previous_container_ids
+
+- name: Inspect current deployment containers
+  when: just_deploy_previous_container_ids.stdout_lines | length > 0
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_container_command +
+        ['inspect'] +
+        just_deploy_previous_container_ids.stdout_lines
+      }}
+  changed_when: false
+  register: just_deploy_previous_container_inspection
+
+- name: Record current deployment image identities
+  ansible.builtin.set_fact:
+    just_deploy_previous_images: >-
+      {{
+        just_deploy_previous_container_inspection.stdout | from_json
+        if just_deploy_previous_container_inspection is defined and
+           not (just_deploy_previous_container_inspection.skipped | default(false))
+        else []
+      }}
+
+- name: Persist current deployment image identities
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.copy:
+    content: "{{ just_deploy_previous_images | to_nice_json }}\n"
+    dest: "{{ just_deploy_transaction_workspace.path }}/previous-images.json"
+    mode: "0600"

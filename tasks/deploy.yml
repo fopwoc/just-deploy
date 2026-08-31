@@ -1,5 +1,14 @@
 ---
 
+- name: Mark candidate as managed by Just Deploy
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.copy:
+    content: "Managed by fopwoc.just_deploy.\n"
+    dest: >-
+      {{ just_deploy_remote_workspace.path }}/payload/.just-deploy-managed
+    mode: "0644"
+
 - name: Preflight Compose project and pull images
   become: "{{ just_deploy_become }}"
   become_user: "{{ just_deploy_become_user }}"
@@ -121,6 +130,10 @@
       Remote deployment path exists but is not a directory:
       {{ just_deploy_target_resolved }}
 
+- name: Track current deployment images for rollback
+  when: just_deploy_current.stat.exists
+  ansible.builtin.include_tasks: track_previous_images.yml
+
 - name: Replace and start Compose project
   block:
     - name: Stop current Compose project
@@ -186,9 +199,17 @@
       ansible.builtin.include_tasks: stabilize.yml
 
   rescue:
+    - name: Preserve failed candidate diagnostics
+      when: just_deploy_new_installed
+      ansible.builtin.include_tasks: capture_failed_logs.yml
+
     - name: Preserve previous deployment until rollback completes
       ansible.builtin.set_fact:
-        just_deploy_preserve_transaction: "{{ just_deploy_old_moved }}"
+        just_deploy_preserve_transaction: >-
+          {{
+            just_deploy_preserve_transaction or
+            just_deploy_old_moved
+          }}
 
     - name: Stop failed candidate
       when:
@@ -220,6 +241,16 @@
             just_deploy_candidate_teardown.stderr |
             default(just_deploy_candidate_teardown.msg, true)
           }}
+          {{
+            'Failed-container logs were preserved at ' ~
+            just_deploy_failed_logs_path ~ '.'
+            if just_deploy_failed_logs_path | length > 0
+            else
+            'Failed-container logs could not be preserved: ' ~
+            just_deploy_log_capture_error
+            if just_deploy_log_capture_error | length > 0
+            else ''
+          }}
 
     - name: Remove stopped candidate
       when:
@@ -250,12 +281,21 @@
         - just_deploy_old_moved
       ansible.builtin.set_fact:
         just_deploy_old_moved: false
-        just_deploy_preserve_transaction: false
+        just_deploy_preserve_transaction: >-
+          {{ just_deploy_failed_logs_path | length > 0 }}
+
+    - name: Restore previous floating image references
+      when:
+        - just_deploy_rollback_on_failure
+        - just_deploy_current.stat.exists
+        - not just_deploy_old_moved
+      ansible.builtin.include_tasks: restore_previous_images.yml
 
     - name: Restart previous Compose project
       when:
         - just_deploy_rollback_on_failure
         - just_deploy_current.stat.exists
+        - not just_deploy_image_restore_failed
       become: "{{ just_deploy_become }}"
       become_user: "{{ just_deploy_become_user }}"
       ansible.builtin.command:
@@ -292,6 +332,21 @@
               'No previous deployment was available.'
           }}
           Original failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}
+          {{
+            'Failed-container logs were preserved at ' ~
+            just_deploy_failed_logs_path ~ '.'
+            if just_deploy_failed_logs_path | length > 0
+            else
+            'Failed-container logs could not be preserved: ' ~
+            just_deploy_log_capture_error
+            if just_deploy_log_capture_error | length > 0
+            else ''
+          }}
+          {{
+            'Previous image references could not be restored, so the previous project was not restarted.'
+            if just_deploy_image_restore_failed
+            else ''
+          }}
           {{
             'Rollback restart also failed: ' ~
             (just_deploy_rollback_start.stderr | default(just_deploy_rollback_start.msg, true))

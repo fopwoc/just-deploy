@@ -1,5 +1,37 @@
 ---
 
+- name: Read initial candidate container IDs
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_compose_command +
+        ['ps', '--all', '--quiet', '--orphans=false']
+      }}
+    chdir: "{{ just_deploy_target_resolved }}"
+  changed_when: false
+  register: just_deploy_initial_candidate_containers
+
+- name: Require candidate containers for stabilization
+  ansible.builtin.assert:
+    that:
+      - just_deploy_initial_candidate_containers.stdout_lines | length > 0
+    fail_msg: Candidate Compose project has no containers to stabilize.
+
+- name: Inspect initial candidate containers
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_container_command +
+        ['inspect'] +
+        just_deploy_initial_candidate_containers.stdout_lines
+      }}
+  changed_when: false
+  register: just_deploy_initial_candidate_inspection
+
 - name: Wait for candidate stabilization
   ansible.builtin.pause:
     seconds: "{{ just_deploy_stabilization_seconds }}"
@@ -13,7 +45,7 @@
   changed_when: false
   register: just_deploy_candidate_status
 
-- name: Read all candidate container IDs
+- name: Read final candidate container IDs
   become: "{{ just_deploy_become }}"
   become_user: "{{ just_deploy_become_user }}"
   ansible.builtin.command:
@@ -24,30 +56,77 @@
       }}
     chdir: "{{ just_deploy_target_resolved }}"
   changed_when: false
-  register: just_deploy_candidate_containers
+  register: just_deploy_final_candidate_containers
 
-- name: Read running candidate container IDs
+- name: Require stable candidate container identities
+  ansible.builtin.assert:
+    that:
+      - just_deploy_final_candidate_containers.stdout_lines | length > 0
+      - >-
+        just_deploy_initial_candidate_containers.stdout_lines | sort ==
+        just_deploy_final_candidate_containers.stdout_lines | sort
+    fail_msg: >-
+      Candidate container identities changed during the
+      {{ just_deploy_stabilization_seconds }}-second stabilization period.
+      Docker Compose status:
+      {{ just_deploy_candidate_status.stdout }}
+
+- name: Inspect final candidate containers
   become: "{{ just_deploy_become }}"
   become_user: "{{ just_deploy_become_user }}"
   ansible.builtin.command:
     argv: >-
       {{
-        just_deploy_compose_command +
-        ['ps', '--all', '--quiet', '--status', 'running', '--orphans=false']
+        just_deploy_container_command +
+        ['inspect'] +
+        just_deploy_final_candidate_containers.stdout_lines
       }}
-    chdir: "{{ just_deploy_target_resolved }}"
   changed_when: false
-  register: just_deploy_running_candidate_containers
+  register: just_deploy_final_candidate_inspection
 
-- name: Require candidate containers to remain running
+- name: Require stable and successful candidate containers
+  vars:
+    just_deploy_initial_inspection: >-
+      {{ just_deploy_initial_candidate_inspection.stdout | from_json }}
+    just_deploy_final_inspection: >-
+      {{ just_deploy_final_candidate_inspection.stdout | from_json }}
   ansible.builtin.assert:
     that:
-      - just_deploy_candidate_containers.stdout_lines | length > 0
       - >-
-        just_deploy_candidate_containers.stdout_lines | sort ==
-        just_deploy_running_candidate_containers.stdout_lines | sort
+        item.RestartCount ==
+        (
+          just_deploy_initial_inspection |
+          selectattr('Id', 'equalto', item.Id) |
+          map(attribute='RestartCount') |
+          first
+        )
+      - >-
+        item.State.Status == 'running' or
+        (
+          (item.Config.Labels | default({}, true)).get(
+            'com.docker.compose.service', ''
+          ) in just_deploy_one_shot_services and
+          item.State.Status == 'exited' and
+          item.State.ExitCode == 0
+        )
     fail_msg: >-
-      Candidate containers did not remain running for
-      {{ just_deploy_stabilization_seconds }} seconds.
+      Candidate service
+      {{
+        (item.Config.Labels | default({}, true)).get(
+          'com.docker.compose.service', item.Name | default(item.Id)
+        )
+      }}
+      restarted or entered an unacceptable state during the
+      {{ just_deploy_stabilization_seconds }}-second stabilization period.
+      Status={{ item.State.Status }}, exit={{ item.State.ExitCode }},
+      restarts={{ item.RestartCount }}.
       Docker Compose status:
       {{ just_deploy_candidate_status.stdout }}
+  loop: "{{ just_deploy_final_inspection }}"
+  loop_control:
+    label: >-
+      {{
+        (item.Config.Labels | default({}, true)).get(
+          'com.docker.compose.service', item.Name | default(item.Id)
+        )
+      }}

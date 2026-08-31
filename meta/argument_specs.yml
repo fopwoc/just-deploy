@@ -23,6 +23,10 @@ argument_specs:
         description: Run Docker Compose down before removing an absent deployment
         type: bool
         default: true
+      just_deploy_remove_unmanaged:
+        description: Allow absent state to remove a target without the Just Deploy marker
+        type: bool
+        default: false
       just_deploy_remove_volumes:
         description: Pass --volumes when stopping the old Compose project
         type: bool
@@ -52,9 +56,14 @@ argument_specs:
         type: int
         default: 60
       just_deploy_stabilization_seconds:
-        description: Seconds before verifying that all candidate containers remain running, zero disables the check
+        description: Seconds over which candidate container identity and restart counts must remain stable, zero disables the check
         type: int
         default: 0
+      just_deploy_one_shot_services:
+        description: Compose services allowed to finish successfully during stabilization
+        type: list
+        elements: str
+        default: []
       just_deploy_become:
         description: Use privilege escalation for Docker and deployment-directory operations
         type: bool
@@ -91,3 +100,9 @@ argument_specs:
         default:
           - docker
           - compose
+      just_deploy_container_command:
+        description: Container engine command used for inspection and image restoration
+        type: list
+        elements: str
+        default:
+          - docker

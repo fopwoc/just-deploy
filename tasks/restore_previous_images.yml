@@ -1,0 +1,34 @@
+---
+
+- name: Restore previous floating image references
+  when:
+    - item.Image | default('') | length > 0
+    - item.Config.Image | default('') | length > 0
+    - not item.Config.Image.startswith('sha256:')
+    - '@sha256:' not in item.Config.Image
+  become: "{{ just_deploy_become }}"
+  become_user: "{{ just_deploy_become_user }}"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        just_deploy_container_command +
+        ['image', 'tag', item.Image, item.Config.Image]
+      }}
+  changed_when: true
+  failed_when: false
+  loop: "{{ just_deploy_previous_images }}"
+  loop_control:
+    label: "{{ item.Config.Image | default(item.Id | default('unknown')) }}"
+  register: just_deploy_image_restore_results
+
+- name: Record image restoration result
+  ansible.builtin.set_fact:
+    just_deploy_image_restore_failed: >-
+      {{
+        just_deploy_image_restore_results.results |
+        default([]) |
+        selectattr('rc', 'defined') |
+        rejectattr('rc', 'equalto', 0) |
+        list |
+        length > 0
+      }}

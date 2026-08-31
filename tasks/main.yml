@@ -9,6 +9,7 @@
       - (just_deploy_remote_path | regex_replace('/+$', '')) != ''
       - just_deploy_template_suffix | length > 0
       - just_deploy_compose_command | length > 0
+      - just_deploy_container_command | length > 0
       - just_deploy_local_tmp_root | length > 0
       - just_deploy_remote_tmp_root | length > 0
       - just_deploy_pull_retries | int >= 0
@@ -18,8 +19,8 @@
     fail_msg: >-
       State must be present or absent. Source is required for present state.
       Destination, temporary workspace roots, template suffix, and Compose
-      command must not be empty. Retry, wait, and stabilization values must not
-      be negative.
+      and container engine commands must not be empty. Retry, wait, and
+      stabilization values must not be negative.
 
 - name: Resolve controller paths
   when: just_deploy_state == 'present'
@@ -103,6 +104,10 @@
     just_deploy_transaction_workspace: {}
     just_deploy_lock_acquired: false
     just_deploy_preserve_transaction: false
+    just_deploy_failed_logs_path: ""
+    just_deploy_log_capture_error: ""
+    just_deploy_previous_images: []
+    just_deploy_image_restore_failed: false
 
 - name: Apply requested Compose deployment state
   block:

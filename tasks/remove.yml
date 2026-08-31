@@ -75,6 +75,34 @@
           WARNING: Nothing was removed because the deployment target does not
           exist: {{ just_deploy_target_resolved }}
 
+    - name: Inspect Just Deploy ownership marker
+      when:
+        - just_deploy_remove_target.stat.exists
+        - just_deploy_remove_target.stat.isdir
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.stat:
+        path: "{{ just_deploy_target_resolved }}/.just-deploy-managed"
+        follow: false
+      register: just_deploy_remove_marker
+
+    - name: Protect targets not marked as managed
+      when: just_deploy_remove_target.stat.exists
+      ansible.builtin.assert:
+        that:
+          - >-
+            just_deploy_remove_unmanaged or
+            (
+              just_deploy_remove_target.stat.isdir and
+              just_deploy_remove_marker.stat.exists | default(false) and
+              just_deploy_remove_marker.stat.isreg | default(false)
+            )
+        fail_msg: >-
+          Refusing to remove unmarked target {{ just_deploy_target_resolved }}.
+          Only deployments containing .just-deploy-managed are removed by
+          default. Set just_deploy_remove_unmanaged=true only after verifying
+          this exact path.
+
     - name: Remove existing deployment target
       when: just_deploy_remove_target.stat.exists
       block:

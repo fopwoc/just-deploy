@@ -1,0 +1,38 @@
+---
+
+- name: Capture failed candidate logs
+  block:
+    - name: Read failed candidate logs
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.command:
+        argv: >-
+          {{
+            just_deploy_compose_command +
+            ['logs', '--no-color', '--timestamps']
+          }}
+        chdir: "{{ just_deploy_target_resolved }}"
+      changed_when: false
+      failed_when: false
+      register: just_deploy_failed_logs
+
+    - name: Write failed candidate logs
+      become: "{{ just_deploy_become }}"
+      become_user: "{{ just_deploy_become_user }}"
+      ansible.builtin.copy:
+        content: |-
+          {{ just_deploy_failed_logs.stdout }}
+          {{ just_deploy_failed_logs.stderr }}
+        dest: "{{ just_deploy_transaction_workspace.path }}/failed-compose.log"
+        mode: "0600"
+
+    - name: Record preserved failed candidate logs
+      ansible.builtin.set_fact:
+        just_deploy_failed_logs_path: >-
+          {{ just_deploy_transaction_workspace.path }}/failed-compose.log
+        just_deploy_preserve_transaction: true
+  rescue:
+    - name: Record failed log capture
+      ansible.builtin.set_fact:
+        just_deploy_log_capture_error: >-
+          {{ ansible_failed_result.msg | default(ansible_failed_result) }}
